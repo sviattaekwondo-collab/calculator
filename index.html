@@ -1,0 +1,928 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Розумний калькулятор</title>
+<style>
+:root{--paper:#fbfcfe;--grid:#cfe0f2;--ink:#1d3579;--red:#d8434f;--card:#fff;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--paper:#14201c;--grid:#24362f;--ink:#e8f0e6;--red:#f08a7d;--card:#1b2a25}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper) linear-gradient(var(--grid) 1px,transparent 1px) 0 0/24px 24px;color:var(--ink);font:17px/24px Nunito,system-ui,sans-serif}
+body{background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px)}
+main{max-width:760px;margin:auto;padding:24px 16px 24px 40px;border-left:2px solid var(--red);min-height:100vh;display:flex;flex-direction:column;gap:24px}
+h1{margin:0;font:700 40px/48px Caveat,cursive}
+p{margin:0}
+#log{flex:1}
+.q{font-weight:700;margin-top:24px}
+pre{margin:0;font:15px/24px "PT Mono",ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+#bar{position:sticky;bottom:0;background:var(--paper);padding:8px 0}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+input,button{font:inherit;color:var(--ink);background:var(--card);border:2px solid var(--ink);border-radius:6px;padding:8px 12px}
+input{flex:1;min-width:0}
+button{cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@700&family=Nunito:wght@400;700&family=PT+Mono&display=swap">
+</head>
+<body>
+<main>
+<header>
+<h1>Розумний калькулятор</h1>
+<p>Напишіть приклад, щоб отримати відповідь. Напишіть <b>help 23*14</b>, щоб побачити розв’язання по кроках.</p>
+</header>
+<div id="log" aria-live="polite"></div>
+<div id="bar">
+<div class="row">
+<button data-c="help 47+85">Приклад пояснення</button>
+<button data-c="quiz">Тренування</button>
+<button data-c="history">Історія</button>
+<button data-c="help">Довідка</button>
+</div>
+<form class="row">
+<input id="in" aria-label="Приклад" placeholder="(2+3)*4" autocomplete="off" autocapitalize="off" spellcheck="false">
+<button id="go" disabled>Порахувати</button>
+</form>
+<p id="status">Завантажую калькулятор…</p>
+</div>
+</main>
+<script type="text/python" id="py">
+import ast
+import math
+import operator
+import random
+import re
+
+# =====================================================================
+#  ЧАСТИНА 1. Безпечне обчислення виразів
+# =====================================================================
+
+BIN_OPS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.FloorDiv: operator.floordiv,
+    ast.Mod: operator.mod,
+    ast.Pow: operator.pow,
+}
+
+UNARY_OPS = {
+    ast.UAdd: operator.pos,
+    ast.USub: operator.neg,
+}
+
+
+def factorial(x):
+    if x != int(x) or x < 0 or x > 500:
+        raise ValueError("факторіал: потрібне ціле число від 0 до 500")
+    return math.factorial(int(x))
+
+
+# Тригонометрія працює в градусах: sin(30) = 0.5
+FUNCTIONS = {
+    "sqrt": math.sqrt,
+    "sin": lambda x: math.sin(math.radians(x)),
+    "cos": lambda x: math.cos(math.radians(x)),
+    "tan": lambda x: math.tan(math.radians(x)),
+    "log": math.log10,
+    "ln": math.log,
+    "abs": abs,
+    "round": round,
+    "floor": math.floor,
+    "ceil": math.ceil,
+    "fact": factorial,
+}
+
+CONSTANTS = {"pi": math.pi, "e": math.e}
+
+variables = {}
+
+
+def lookup(name):
+    if name in variables:
+        return variables[name]
+    if name in CONSTANTS:
+        return CONSTANTS[name]
+    raise ValueError("невідоме ім’я: " + name)
+
+
+def evaluate(node):
+    if isinstance(node, ast.Expression):
+        return evaluate(node.body)
+
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+            return node.value
+        raise ValueError("дозволені лише числа")
+
+    if isinstance(node, ast.Name):
+        return lookup(node.id)
+
+    if isinstance(node, ast.BinOp) and type(node.op) in BIN_OPS:
+        left = evaluate(node.left)
+        right = evaluate(node.right)
+        if isinstance(node.op, ast.Pow) and abs(right) > 1000:
+            raise ValueError("занадто великий степінь")
+        result = BIN_OPS[type(node.op)](left, right)
+        if isinstance(result, complex):
+            raise ValueError("результат не є дійсним числом")
+        return result
+
+    if isinstance(node, ast.UnaryOp) and type(node.op) in UNARY_OPS:
+        return UNARY_OPS[type(node.op)](evaluate(node.operand))
+
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+        name = node.func.id
+        if name not in FUNCTIONS or node.keywords:
+            raise ValueError("невідома функція: " + name)
+        args = [evaluate(arg) for arg in node.args]
+        return FUNCTIONS[name](*args)
+
+    raise ValueError("не можу розібрати цей вираз")
+
+
+def normalize(text):
+    return text.replace("^", "**").replace("×", "*").replace("÷", "/").replace(":", "/")
+
+
+def calc(text):
+    tree = ast.parse(normalize(text), mode="eval")
+    return evaluate(tree)
+
+
+def show(value):
+    if isinstance(value, int):
+        return str(value)
+    if not math.isfinite(value):
+        raise OverflowError
+    value = round(value, 10)
+    if value == int(value) and abs(value) < 1e15:
+        return str(int(value))
+    return str(value)
+
+
+CALC_ERRORS = (ArithmeticError, SyntaxError, TypeError, ValueError, RecursionError)
+
+
+def error_text(error):
+    if isinstance(error, ZeroDivisionError):
+        return "на нуль ділити не можна"
+    if isinstance(error, OverflowError):
+        return "занадто велике число"
+    if isinstance(error, (SyntaxError, TypeError)):
+        return "перевірте, чи правильно записано приклад"
+    if isinstance(error, RecursionError):
+        return "занадто складний вираз"
+    message = str(error)
+    if "math domain" in message:
+        return "для цього числа дію не визначено (наприклад, корінь із від’ємного)"
+    return message
+
+
+# =====================================================================
+#  ЧАСТИНА 2. Помічник: пояснення розв’язання по кроках (help приклад)
+# =====================================================================
+
+SYMBOLS = {
+    ast.Add: "+", ast.Sub: "-", ast.Mult: "×", ast.Div: "÷",
+    ast.FloorDiv: "//", ast.Mod: "%", ast.Pow: "^",
+}
+PRIORITY = {
+    ast.Add: 1, ast.Sub: 1, ast.Mult: 2, ast.Div: 2,
+    ast.FloorDiv: 2, ast.Mod: 2, ast.Pow: 4,
+}
+OP_NAMES = {
+    ast.Add: "додавання", ast.Sub: "віднімання", ast.Mult: "множення",
+    ast.Div: "ділення", ast.FloorDiv: "цілочисельне ділення",
+    ast.Mod: "знаходження остачі", ast.Pow: "піднесення до степеня",
+}
+PLACES = [
+    "одиниці", "десятки", "сотні", "тисячі", "десятки тисяч",
+    "сотні тисяч", "мільйони", "десятки мільйонів", "сотні мільйонів",
+]
+
+RULES = """
+  Порядок дій:
+    1) дужки;  2) степінь ^;  3) множення і ділення;  4) додавання і віднімання.
+    Дії одного рівня виконуємо зліва направо."""
+
+
+def place(i):
+    return PLACES[i] if i < len(PLACES) else str(i + 1) + "-й розряд"
+
+
+def is_whole(x):
+    if isinstance(x, int):
+        return True
+    return math.isfinite(x) and x == int(x)
+
+
+def num(x):
+    s = show(x)
+    return "(" + s + ")" if x < 0 else s
+
+
+def zeros_word(n):
+    if n % 10 == 1 and n % 100 != 11:
+        return "нуль"
+    if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
+        return "нулі"
+    return "нулів"
+
+
+def times_word(n):
+    if n % 10 == 1 and n % 100 != 11:
+        return "раз"
+    if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
+        return "рази"
+    return "разів"
+
+
+# ---------- запис виразу з дужками ----------
+
+def needs_parens(child, parent, side):
+    if isinstance(parent, ast.Call):
+        return False
+    negative = (isinstance(child, ast.Constant) and child.value < 0) or isinstance(child, ast.UnaryOp)
+    if negative:
+        if isinstance(parent, ast.UnaryOp):
+            return True
+        return side == "right" or isinstance(parent.op, ast.Pow)
+    if isinstance(child, ast.BinOp):
+        pc = PRIORITY[type(child.op)]
+        pp = PRIORITY[type(parent.op)] if isinstance(parent, ast.BinOp) else 3
+        if pc < pp:
+            return True
+        if pc == pp and isinstance(parent, ast.BinOp):
+            if isinstance(parent.op, ast.Pow):
+                return side == "left"
+            return side == "right"
+    return False
+
+
+def wrap(child, parent, side):
+    text = fmt(child)
+    if needs_parens(child, parent, side):
+        return "(" + text + ")"
+    return text
+
+
+def fmt(node):
+    if isinstance(node, ast.Constant):
+        return show(node.value)
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.UnaryOp):
+        sign = "-" if isinstance(node.op, ast.USub) else "+"
+        return sign + wrap(node.operand, node, "operand")
+    if isinstance(node, ast.BinOp):
+        left = wrap(node.left, node, "left")
+        right = wrap(node.right, node, "right")
+        if isinstance(node.op, ast.Pow):
+            return left + "^" + right
+        return left + " " + SYMBOLS[type(node.op)] + " " + right
+    if isinstance(node, ast.Call):
+        return node.func.id + "(" + ", ".join(fmt(a) for a in node.args) + ")"
+    return "?"
+
+
+# ---------- додавання і віднімання ----------
+
+def column(sa, sb, sr, sign):
+    w = max(len(sa), len(sb) + 1, len(sr))
+    pad = "      "
+    return [
+        pad + sa.rjust(w),
+        pad + sign + sb.rjust(w - 1),
+        pad + "-" * w,
+        pad + sr.rjust(w),
+    ]
+
+
+def add_pos(a, b):
+    if a < 10 and b < 10:
+        return [str(a) + " + " + str(b) + " = " + str(a + b)]
+    sa, sb = str(a), str(b)
+    lines = ["Додаємо стовпчиком, по розрядах справа наліво:"]
+    lines += column(sa, sb, str(a + b), "+")
+    ra, rb = sa[::-1], sb[::-1]
+    carry = 0
+    for i in range(max(len(sa), len(sb))):
+        da = int(ra[i]) if i < len(ra) else 0
+        db = int(rb[i]) if i < len(rb) else 0
+        s = da + db + carry
+        text = "  " + place(i) + ": " + str(da) + " + " + str(db)
+        if carry:
+            text += " + " + str(carry) + " (перенесення)"
+        text += " = " + str(s)
+        if s >= 10:
+            text += " -> пишемо " + str(s % 10) + ", переносимо 1 в наступний розряд"
+        else:
+            text += " -> пишемо " + str(s)
+        lines.append(text)
+        carry = s // 10
+    if carry:
+        lines.append("  Залишилося перенесення 1 - пишемо його попереду.")
+    return lines
+
+
+def sub_pos(a, b):
+    if a < 10 and b < 10:
+        return [str(a) + " - " + str(b) + " = " + str(a - b)]
+    sa, sb = str(a), str(b)
+    lines = ["Віднімаємо стовпчиком, по розрядах справа наліво:"]
+    lines += column(sa, sb, str(a - b), "-")
+    ra, rb = sa[::-1], sb[::-1]
+    borrow = 0
+    for i in range(len(sa)):
+        da = int(ra[i])
+        db = int(rb[i]) if i < len(rb) else 0
+        x = da - borrow
+        text = "  " + place(i) + ": " + str(da)
+        if borrow:
+            text += " - 1 (позичали)"
+        text += " - " + str(db)
+        if x >= db:
+            text += " = " + str(x - db)
+            borrow = 0
+        else:
+            text += ": не вистачає, позичаємо 1 у наступного розряду: " + str(x + 10) + " - " + str(db) + " = " + str(x + 10 - db)
+            borrow = 1
+        lines.append(text)
+    return lines
+
+
+def add_lines(a, b):
+    if a >= 0 and b >= 0:
+        return add_pos(a, b)
+    if a >= 0 and b < 0:
+        return ["Додати від’ємне число - те саме, що відняти його модуль: "
+                + str(a) + " + (" + str(b) + ") = " + str(a) + " - " + str(-b)] + sub_lines(a, -b)
+    if a < 0 and b >= 0:
+        return ["Міняємо доданки місцями: (" + str(a) + ") + " + str(b) + " = "
+                + str(b) + " - " + str(-a)] + sub_lines(b, -a)
+    return ["Обидва числа від’ємні: додаємо їхні модулі та ставимо мінус."] \
+        + add_pos(-a, -b) + ["Ставимо мінус: " + str(a + b)]
+
+
+def sub_lines(a, b):
+    if b < 0:
+        return ["Відняти від’ємне число - те саме, що додати його модуль: "
+                + str(a) + " - (" + str(b) + ") = " + str(a) + " + " + str(-b)] + add_lines(a, -b)
+    if a < 0:
+        return ["Від від’ємного числа віднімаємо додатне: додаємо модулі та ставимо мінус."] \
+            + add_pos(-a, b) + ["Ставимо мінус: " + str(a - b)]
+    if a >= b:
+        return sub_pos(a, b)
+    return ["Від меншого числа " + str(a) + " не можна стовпчиком відняти більше " + str(b)
+            + ". Віднімаємо навпаки та ставимо мінус: " + str(a) + " - " + str(b)
+            + " = -(" + str(b) + " - " + str(a) + ")"] \
+        + sub_pos(b, a) + ["Ставимо мінус: " + str(a - b)]
+
+
+# ---------- множення ----------
+
+def mult_pos(a, b):
+    if a == 0 or b == 0:
+        return ["Будь-яке число, помножене на 0, дає 0."]
+    if a == 1 or b == 1:
+        return ["Множення на 1 не змінює число."]
+    if a < 10 and b < 10:
+        return ["Таблиця множення: " + str(a) + " × " + str(b) + " = " + str(a * b)]
+
+    if len(str(a)) > len(str(b)):
+        decomposed, other, left_side = a, b, True
+    else:
+        decomposed, other, left_side = b, a, False
+    digits = str(decomposed)
+    parts = []
+    for i, d in enumerate(reversed(digits)):
+        if d != "0":
+            parts.append(int(d) * 10 ** i)
+    parts.reverse()
+
+    if len(parts) == 1:
+        p = parts[0]
+        zeros = len(str(p)) - 1
+        d = p // 10 ** zeros
+        if zeros == 0:
+            return [str(a) + " × " + str(b) + " = " + str(a * b)]
+        return ["Множимо без нулів: " + str(d) + " × " + str(other) + " = " + str(d * other)
+                + ", потім дописуємо " + str(zeros) + " " + zeros_word(zeros)
+                + " справа: " + str(a * b)]
+
+    lines = ["Розкладаємо " + str(decomposed) + " на розряди: "
+             + str(decomposed) + " = " + " + ".join(str(p) for p in parts),
+             "Множимо кожен доданок:"]
+    values = []
+    for p in parts:
+        if left_side:
+            lines.append("  " + str(p) + " × " + str(other) + " = " + str(p * other))
+        else:
+            lines.append("  " + str(other) + " × " + str(p) + " = " + str(other * p))
+        values.append(str(p * other))
+    lines.append("Додаємо: " + " + ".join(values) + " = " + str(a * b))
+    return lines
+
+
+def mult_lines(a, b):
+    if a < 0 or b < 0:
+        if (a < 0) != (b < 0):
+            sign = "Числа з різними знаками: добуток від’ємний."
+        else:
+            sign = "Мінус на мінус дає плюс."
+        return [sign] + mult_pos(abs(a), abs(b)) + ["З урахуванням знака: " + str(a * b)]
+    return mult_pos(a, b)
+
+
+# ---------- ділення ----------
+
+def long_division(a, b):
+    sa = str(a)
+    lines = ["Ділимо «куточком» " + str(a) + " ÷ " + str(b) + ":"]
+    rem = 0
+    if len(sa) <= 8:
+        for ch in sa:
+            cur = rem * 10 + int(ch)
+            qd = cur // b
+            rem = cur % b
+            if qd == 0:
+                lines.append("  Беремо " + str(cur) + ": це менше за " + str(b) + ", у частку пишемо 0")
+            else:
+                lines.append("  Беремо " + str(cur) + ": " + str(b) + " вміщується " + str(qd)
+                             + " " + times_word(qd) + ": " + str(b) + " × " + str(qd) + " = " + str(b * qd)
+                             + ", остача " + str(cur) + " - " + str(b * qd) + " = " + str(rem))
+    q, r = a // b, a % b
+    if r == 0:
+        lines.append("Остачі немає, отже ділиться націло: " + str(a) + " ÷ " + str(b) + " = " + str(q))
+        lines.append("Перевірка: " + str(q) + " × " + str(b) + " = " + str(a))
+        return lines
+    lines.append("Ціла частина " + str(q) + ", остача " + str(r)
+                 + ". Остача не нуль, тому ставимо кому та дописуємо нулі:")
+    rem = r
+    for _ in range(5):
+        cur = rem * 10
+        qd = cur // b
+        rem = cur % b
+        lines.append("  " + str(cur) + " ÷ " + str(b) + " = " + str(qd) + ", остача " + str(rem))
+        if rem == 0:
+            break
+    if rem != 0:
+        lines.append("  (так можна продовжувати далі - дріб нескінченний, відповідь округлюємо)")
+    lines.append("Разом: " + str(a) + " ÷ " + str(b) + " = " + show(a / b))
+    return lines
+
+
+def div_lines(a, b):
+    if a < 0 or b < 0:
+        if (a < 0) != (b < 0):
+            sign = "Числа з різними знаками: частка від’ємна."
+        else:
+            sign = "Мінус на мінус дає плюс."
+        return [sign] + div_pos(abs(a), abs(b)) + ["З урахуванням знака: " + show(a / b)]
+    return div_pos(a, b)
+
+
+def div_pos(a, b):
+    if a == 0:
+        return ["Нуль, поділений на будь-яке число (крім нуля), дорівнює нулю."]
+    if b == 1:
+        return ["Ділення на 1 не змінює число."]
+    return long_division(a, b)
+
+
+# ---------- степінь ----------
+
+def pow_lines(a, b, result):
+    if b == 0:
+        return ["Будь-яке число (крім нуля) в нульовому степені дорівнює 1."]
+    if b == 1:
+        return ["Перший степінь - це саме число."]
+    if b < 0:
+        return ["Від’ємний степінь означає «1 поділити на число в додатному степені»: "
+                + num(a) + "^" + str(b) + " = 1 ÷ " + num(a) + "^" + str(-b),
+                "Результат: " + show(result)]
+    if 2 <= b <= 6 and abs(a) <= 1000:
+        base = num(a)
+        lines = ["Степінь " + str(b) + " означає: число " + base
+                 + " множимо саме на себе (кількість множників: " + str(b) + "):",
+                 "  " + base + "^" + str(b) + " = " + " × ".join([base] * b)]
+        cur = a
+        for _ in range(2, b + 1):
+            lines.append("  " + num(cur) + " × " + base + " = " + str(cur * a))
+            cur *= a
+        return lines
+    return [num(a) + "^" + str(b) + " - це " + num(a) + ", помножене саме на себе "
+            "(кількість множників: " + str(b) + ")."]
+
+
+# ---------- пояснення однієї дії ----------
+
+HINTS = {
+    ast.Add: "Десяткові дроби додаємо, вирівнюючи коми.",
+    ast.Sub: "Десяткові дроби віднімаємо, вирівнюючи коми.",
+    ast.Mult: "Десяткові дроби множимо як цілі числа, а потім відокремлюємо комою "
+              "стільки знаків, скільки їх було після коми в обох числах.",
+    ast.Div: "Щоб поділити десяткові дроби, множимо обидва числа на 10, 100 тощо, "
+             "доки не зникне кома.",
+}
+
+
+def explain_binop(op, a, b, result):
+    kind = type(op)
+    if is_whole(a) and is_whole(b) and abs(a) < 10 ** 9 and abs(b) < 10 ** 9:
+        a, b = int(a), int(b)
+        if kind is ast.Add:
+            return add_lines(a, b)
+        if kind is ast.Sub:
+            return sub_lines(a, b)
+        if kind is ast.Mult:
+            return mult_lines(a, b)
+        if kind is ast.Div:
+            return div_lines(a, b)
+        if kind is ast.FloorDiv:
+            q, r = a // b, a % b
+            if a >= 0 and b > 0:
+                return ["Цілочисельне ділення - це ділення без дробової частини.",
+                        str(a) + " = " + str(b) + " × " + str(q) + " + " + str(r)
+                        + ", отже відповідь " + str(q) + " (остачу " + str(r) + " відкидаємо)."]
+            return ["Цілочисельне ділення округлює результат униз.",
+                    str(a) + " // " + str(b) + " = " + str(q)]
+        if kind is ast.Mod:
+            q, r = a // b, a % b
+            return ["Остача від ділення: " + str(a) + " = " + str(b) + " × " + str(q) + " + " + str(r),
+                    "Остача дорівнює " + str(r) + "."]
+        if kind is ast.Pow:
+            return pow_lines(a, b, result)
+    lines = []
+    if kind in HINTS:
+        lines.append(HINTS[kind])
+    lines.append(num(a) + " " + SYMBOLS[kind] + " " + num(b) + " = " + show(result))
+    return lines
+
+
+def explain_unary(op, x, result):
+    if isinstance(op, ast.USub):
+        return ["Знак мінус змінює знак числа: -" + num(x) + " = " + show(result)]
+    return ["Знак плюс нічого не змінює."]
+
+
+TRIG_NAMES = {"sin": "Синус", "cos": "Косинус", "tan": "Тангенс"}
+
+
+def explain_call(name, args, result):
+    x = args[0] if len(args) == 1 else None
+    generic = [name + "(" + ", ".join(show(v) for v in args) + ") = " + show(result)]
+
+    if x is None:
+        return generic
+
+    if name == "sqrt":
+        if is_whole(x) and 0 <= x < 10 ** 12:
+            n = int(x)
+            r = math.isqrt(n)
+            if r * r == n:
+                return ["Квадратний корінь із " + str(n) + " - це число, яке при множенні "
+                        "саме на себе дає " + str(n) + ".",
+                        str(r) + " × " + str(r) + " = " + str(n) + ", тому корінь дорівнює " + str(r) + "."]
+            return [str(r) + "² = " + str(r * r) + ", а " + str(r + 1) + "² = " + str((r + 1) ** 2)
+                    + ". Число " + str(n) + " лежить між ними, отже корінь між "
+                    + str(r) + " і " + str(r + 1) + ".",
+                    "Точніше (округлено): " + show(result)]
+        return generic
+
+    if name in TRIG_NAMES:
+        return [TRIG_NAMES[name] + " рахуємо для кута в градусах.",
+                name + "(" + show(x) + "°) = " + show(result)]
+
+    if name == "log":
+        if is_whole(x) and x > 0:
+            n = int(x)
+            k = len(str(n)) - 1
+            if 10 ** k == n:
+                return ["log - десятковий логарифм: це степінь, до якого треба піднести 10, "
+                        "щоб отримати " + str(n) + ".",
+                        "10^" + str(k) + " = " + str(n) + ", отже log(" + str(n) + ") = " + str(k) + "."]
+        return ["log - десятковий логарифм: степінь, до якого треба піднести 10, щоб отримати "
+                + show(x) + ".", generic[0]]
+
+    if name == "ln":
+        return ["ln - натуральний логарифм: степінь, до якого треба піднести число e ≈ 2,718, "
+                "щоб отримати " + show(x) + ".", generic[0]]
+
+    if name == "abs":
+        return ["Модуль - це відстань від числа до нуля, тому знак мінус відкидається.",
+                "|" + show(x) + "| = " + show(result)]
+
+    if name == "floor":
+        return ["Округлюємо вниз - до найближчого цілого, яке не більше за число.", generic[0]]
+
+    if name == "ceil":
+        return ["Округлюємо вгору - до найближчого цілого, яке не менше за число.", generic[0]]
+
+    if name == "fact":
+        n = int(x)
+        if n == 0:
+            return ["За означенням 0! = 1."]
+        if n == 1:
+            return ["1! = 1"]
+        if n <= 10:
+            lines = [str(n) + "! - це добуток усіх цілих чисел від 1 до " + str(n) + ":",
+                     "  " + str(n) + "! = " + " × ".join(str(k) for k in range(n, 0, -1))]
+            cur = n
+            for k in range(n - 1, 1, -1):
+                lines.append("  " + str(cur) + " × " + str(k) + " = " + str(cur * k))
+                cur *= k
+            return lines
+        return [str(n) + "! - це добуток усіх цілих чисел від 1 до " + str(n) + ".",
+                generic[0]]
+
+    return generic
+
+
+# ---------- чому виконуємо саме цю дію ----------
+
+def capitalize(s):
+    return s[0].upper() + s[1:]
+
+
+def why_text(node, parent, side):
+    if parent is None:
+        return None
+    if isinstance(parent, ast.Call):
+        return "Спочатку рахуємо те, що стоїть усередині дужок функції."
+    if needs_parens(node, parent, side):
+        return "Це дія в дужках - дужки виконуються першими."
+    if isinstance(node, ast.BinOp) and isinstance(parent, ast.UnaryOp):
+        return "Степінь рахується раніше, ніж зміна знака."
+    if isinstance(node, ast.BinOp) and isinstance(parent, ast.BinOp):
+        pn = PRIORITY[type(node.op)]
+        pp = PRIORITY[type(parent.op)]
+        if pn > pp:
+            return (capitalize(OP_NAMES[type(node.op)]) + " виконується раніше, ніж "
+                    + OP_NAMES[type(parent.op)] + ".")
+        if pn == pp and side == "left":
+            return "Дії одного рівня виконуємо зліва направо."
+        if pn == pp and side == "right":
+            return "Степені рахуємо справа наліво."
+    return None
+
+
+# ---------- заміна змінних і один крок розв’язання ----------
+
+class Substitutor(ast.NodeTransformer):
+    def __init__(self):
+        self.used = {}
+
+    def visit_Name(self, node):
+        value = lookup(node.id)
+        self.used[node.id] = value
+        return ast.Constant(value)
+
+    def visit_Call(self, node):
+        node.args = [self.visit(arg) for arg in node.args]
+        return node
+
+
+def reduce_once(node, parent=None, side=None):
+    """Виконує ОДНУ дію. Повертає (нове дерево, (запис, чому, пояснення))."""
+    if isinstance(node, ast.BinOp):
+        for s, child in (("left", node.left), ("right", node.right)):
+            if not isinstance(child, ast.Constant):
+                new_child, info = reduce_once(child, node, s)
+                if s == "left":
+                    return ast.BinOp(new_child, node.op, node.right), info
+                return ast.BinOp(node.left, node.op, new_child), info
+        result = evaluate(node)
+        lines = explain_binop(node.op, node.left.value, node.right.value, result)
+        return ast.Constant(result), (fmt(node), why_text(node, parent, side), lines)
+
+    if isinstance(node, ast.UnaryOp):
+        if not isinstance(node.operand, ast.Constant):
+            new_child, info = reduce_once(node.operand, node, "operand")
+            return ast.UnaryOp(node.op, new_child), info
+        result = evaluate(node)
+        lines = explain_unary(node.op, node.operand.value, result)
+        return ast.Constant(result), (fmt(node), why_text(node, parent, side), lines)
+
+    if isinstance(node, ast.Call):
+        for i, arg in enumerate(node.args):
+            if not isinstance(arg, ast.Constant):
+                new_arg, info = reduce_once(arg, node, "arg")
+                new_args = list(node.args)
+                new_args[i] = new_arg
+                return ast.Call(node.func, new_args, []), info
+        result = evaluate(node)
+        lines = explain_call(node.func.id, [a.value for a in node.args], result)
+        return ast.Constant(result), (fmt(node), why_text(node, parent, side), lines)
+
+    raise ValueError("не можу розібрати цей вираз")
+
+
+def explain(text):
+    text = normalize(text)
+    original = ast.parse(text, mode="eval").body
+    substitutor = Substitutor()
+    tree = substitutor.visit(ast.parse(text, mode="eval").body)
+
+    print()
+    print("  Розв’язуємо приклад:", fmt(original))
+
+    if isinstance(tree, ast.Constant):
+        print("  Тут уже немає дій - це просто число.")
+        return
+
+    if substitutor.used:
+        parts = ", ".join(k + " = " + show(v) for k, v in substitutor.used.items())
+        print("  Спочатку підставляємо значення:", parts)
+        print("  Тепер приклад має такий вигляд:", fmt(tree))
+
+    operations = sum(isinstance(n, (ast.BinOp, ast.UnaryOp, ast.Call)) for n in ast.walk(tree))
+    if operations >= 2:
+        print(RULES)
+
+    step = 0
+    while not isinstance(tree, ast.Constant):
+        tree, (operation, why, lines) = reduce_once(tree)
+        step += 1
+        print()
+        print("  Крок " + str(step) + ". Рахуємо: " + operation)
+        if why:
+            print("    " + why)
+        for line in lines:
+            print("    " + line)
+        if not isinstance(tree, ast.Constant):
+            print("    Тепер приклад: " + fmt(tree))
+
+    print()
+    print("  Відповідь: " + show(tree.value))
+    print()
+
+
+# =====================================================================
+#  ЧАСТИНА 3. Режим тренування
+# =====================================================================
+
+# =====================================================================
+#  ЧАСТИНА 4. Довідка і головний цикл
+# =====================================================================
+
+HELP = """
+Просто напишіть приклад і натисніть Enter.
+
+  Приклади:  2+3*4         (2+3)*4        2^10
+             17 // 5       17 % 5         sqrt(144)
+             sin(30)       fact(5)        2*pi
+             x = 5         x*x + 1        ans*2
+
+  ПОМІЧНИК:  help приклад  - пояснить розв’язання по кроках
+             help 47+85    help (2+3)*4   help 17/5   help 23*14
+
+  Знаки:     +  -  *  /  //  %  ^  і дужки ( )
+  Функції:   sqrt  sin  cos  tan  log  ln  abs  round  floor  ceil  fact
+  Константи: pi  e
+  Особливе:  ans - остання відповідь, x = 5 - запам’ятати змінну
+
+  Команди:   help - ця довідка    history - історія
+             vars - змінні        quiz - тренування
+             clear - очистити
+"""
+
+
+import io, contextlib
+
+history = []
+task = None          # поточне завдання тренування: (номер, бали, приклад, відповідь)
+
+
+def new_task(i, score):
+    global task
+    op = random.choice("+-×÷")
+    a, b = random.randint(2, 12), random.randint(2, 12)
+    if op in "+-":
+        a, b = random.randint(20, 99), random.randint(1, 20)
+    if op == "÷":
+        a = a * b
+    expr = str(a) + " " + op + " " + str(b)
+    task = (i, score, expr, calc(expr))
+    print(str(i) + ") " + expr + " = ?")
+
+
+def check(reply):
+    global task
+    i, score, expr, answer = task
+    try:
+        ok = float(reply.replace(",", ".")) == answer
+    except ValueError:
+        ok = False
+    if ok:
+        score += 1
+        print("Правильно!")
+    else:
+        print("Неправильно. Правильна відповідь:", show(answer))
+        print("Пояснення: help " + expr)
+    if i < 5:
+        new_task(i + 1, score)
+    else:
+        task = None
+        print("Результат:", score, "з 5")
+
+
+def run(text):
+    command = text.lower()
+    match = re.fullmatch(r"(help|explain|поясни)\s+(.+)", text, re.IGNORECASE)
+    if match:
+        task_expr = match.group(2)
+        explain(task_expr)
+    elif task:
+        if command in ("стоп", "q", "вихід"):
+            stop()
+        else:
+            check(text)
+    elif command == "help":
+        print(HELP)
+    elif command == "history":
+        print("\n".join(str(i) + ". " + s for i, s in enumerate(history, 1)) or "Історія поки порожня.")
+    elif command == "vars":
+        shown = {k: show(v) for k, v in variables.items() if k != "ans"}
+        print("Змінні:", shown or "поки немає")
+    elif command == "clear":
+        history.clear()
+        variables.clear()
+        print("Історію та змінні очищено.")
+    elif command in ("quiz", "тренування"):
+        print("Тренування: 5 прикладів. Щоб зупинити, напишіть «стоп».")
+        new_task(1, 0)
+    else:
+        target = None
+        assign = re.fullmatch(r"([A-Za-z_]\w*)\s*=\s*(.+)", text)
+        if assign:
+            target, text = assign.group(1), assign.group(2)
+            if target in CONSTANTS or target in FUNCTIONS or target == "ans":
+                print("Помилка: ім’я", target, "зайняте")
+                return
+        result = calc(text)
+        answer = show(result)
+        variables["ans"] = result
+        if target:
+            variables[target] = result
+        history.append((target or text) + " = " + answer)
+        print("= " + answer)
+
+
+def stop():
+    global task
+    task = None
+    print("Тренування зупинено.")
+
+
+def handle(text):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        try:
+            run(text.strip())
+        except CALC_ERRORS as error:
+            print("Помилка:", error_text(error))
+    return out.getvalue().strip("\n")
+</script>
+<script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+let handle;
+function add(tag, cls, text) {
+  const el = document.createElement(tag);
+  el.className = cls;
+  el.textContent = text;
+  $('log').append(el);
+  return el;
+}
+function send(text) {
+  if (!handle || !text.trim()) return;
+  const q = add('p', 'q', text);
+  add('pre', '', handle(text));
+  q.scrollIntoView();
+}
+document.querySelector('form').onsubmit = e => {
+  e.preventDefault();
+  send($('in').value);
+  $('in').value = '';
+  $('in').focus();
+};
+document.querySelectorAll('[data-c]').forEach(b => b.onclick = () => send(b.dataset.c));
+(async () => {
+  try {
+    const py = await loadPyodide();
+    py.runPython($('py').textContent);
+    handle = py.globals.get('handle');
+    $('go').disabled = false;
+    $('status').textContent = '';
+    $('in').focus();
+  } catch (e) {
+    $('status').textContent = 'Не вдалося завантажити калькулятор. Перевірте інтернет і оновіть сторінку.';
+  }
+})();
+</script>
+</body>
+</html>
