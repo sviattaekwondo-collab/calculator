@@ -4,48 +4,48 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Розумний калькулятор</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;700&family=PT+Mono&display=swap">
 <style>
-:root{--paper:#fbfcfe;--grid:#cfe0f2;--ink:#1d3579;--red:#d8434f;--card:#fff;color-scheme:light dark}
-@media(prefers-color-scheme:dark){:root{--paper:#14201c;--grid:#24362f;--ink:#e8f0e6;--red:#f08a7d;--card:#1b2a25}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--paper) linear-gradient(var(--grid) 1px,transparent 1px) 0 0/24px 24px;color:var(--ink);font:17px/24px Nunito,system-ui,sans-serif}
-body{background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px)}
-main{max-width:760px;margin:auto;padding:24px 16px 24px 40px;border-left:2px solid var(--red);min-height:100vh;display:flex;flex-direction:column;gap:24px}
-h1{margin:0;font:700 40px/48px Caveat,cursive}
-p{margin:0}
-#log{flex:1}
-.q{font-weight:700;margin-top:24px}
-pre{margin:0;font:15px/24px "PT Mono",ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
-#bar{position:sticky;bottom:0;background:var(--paper);padding:8px 0}
-.row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
-input,button{font:inherit;color:var(--ink);background:var(--card);border:2px solid var(--ink);border-radius:6px;padding:8px 12px}
-input{flex:1;min-width:0}
-button{cursor:pointer}
-button:disabled{opacity:.5;cursor:default}
-:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:12px;background:radial-gradient(circle at 50% 20%,#8a6a4a,#3b271a 80%);font:500 16px Rubik,system-ui,sans-serif;color:#eef0f3}
+main{width:100%;max-width:440px;padding:18px;border-radius:28px 28px 44px 44px;background:linear-gradient(145deg,#565b66,#24272e 45%,#17191e);box-shadow:inset 0 2px 1px #ffffff55,inset 0 -6px 8px #000a,0 30px 50px #000a}
+header{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px}
+h1{margin:0;font-size:17px;letter-spacing:.02em}
+.solar{width:110px;height:30px;border-radius:5px;border:2px solid #0d0e11;background:repeating-linear-gradient(90deg,#3a2430 0 25px,#8b7580 25px 27px)}
+.lcd{background:#b7c7a2;color:#17210f;border-radius:10px;border:6px solid #0d0e11;box-shadow:inset 0 3px 12px #0007;padding:8px 10px;font:15px/21px "PT Mono",monospace}
+#log{height:clamp(130px,28vh,300px);overflow-y:auto}
+pre{margin:0 0 8px;font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
+.q{font-weight:700;border-top:1px dashed #17210f66;padding-top:6px}
+input{width:100%;border:0;background:none;color:inherit;font:28px/40px "PT Mono",monospace;text-align:right;outline:none}
+.lcd:focus-within{box-shadow:inset 0 0 0 2px #17210f}
+.keys{display:grid;gap:8px;margin-top:12px}
+.fn{grid-template-columns:1fr 1fr}
+.pad{grid-template-columns:repeat(5,1fr)}
+button{font:inherit;color:#fff;border:0;border-radius:10px;padding:11px 4px;cursor:pointer;background:#3d424c;box-shadow:inset 0 1px 0 #ffffff40,0 4px 0 #0b0c0f;touch-action:manipulation}
+button:active{transform:translateY(3px);box-shadow:0 1px 0 #0b0c0f}
+button:focus-visible{outline:3px solid #ffd166;outline-offset:2px}
+button:disabled{opacity:.5}
+.pad button{font-size:20px}
+.n{background:#e8e6df;color:#1c1e22}
+.o{background:#e8891c;color:#1c1100}
+.red{background:#c0343f}
+.wide{grid-column:span 2}
 </style>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@700&family=Nunito:wght@400;700&family=PT+Mono&display=swap">
 </head>
 <body>
 <main>
-<header>
-<h1>Розумний калькулятор</h1>
-<p>Напишіть приклад, щоб отримати відповідь. Напишіть <b>help 23*14</b>, щоб побачити розв’язання по кроках.</p>
-</header>
-<div id="log" aria-live="polite"></div>
-<div id="bar">
-<div class="row">
-<button data-c="help 47+85">Приклад пояснення</button>
+<header><h1>Розумний калькулятор</h1><div class="solar" aria-hidden="true"></div></header>
+<div class="lcd">
+<div id="log" aria-live="polite"><pre id="status">Вмикаюся…</pre></div>
+<form><input id="in" aria-label="Приклад" placeholder="0" autocomplete="off" autocapitalize="off" spellcheck="false"></form>
+</div>
+<div class="keys fn">
+<button class="o" id="explain">Пояснити по кроках</button>
+<button class="red" id="wipe" disabled>Очистити все</button>
 <button data-c="quiz">Тренування</button>
 <button data-c="history">Історія</button>
-<button data-c="help">Довідка</button>
 </div>
-<form class="row">
-<input id="in" aria-label="Приклад" placeholder="(2+3)*4" autocomplete="off" autocapitalize="off" spellcheck="false">
-<button id="go" disabled>Порахувати</button>
-</form>
-<p id="status">Завантажую калькулятор…</p>
-</div>
+<div class="keys pad" id="pad"></div>
 </main>
 <script type="text/python" id="py">
 import ast
@@ -890,9 +890,10 @@ def handle(text):
 <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
 <script>
 const $ = id => document.getElementById(id);
+const input = $('in');
 let handle;
-function add(tag, cls, text) {
-  const el = document.createElement(tag);
+function add(cls, text) {
+  const el = document.createElement('pre');
   el.className = cls;
   el.textContent = text;
   $('log').append(el);
@@ -900,25 +901,51 @@ function add(tag, cls, text) {
 }
 function send(text) {
   if (!handle || !text.trim()) return;
-  const q = add('p', 'q', text);
-  add('pre', '', handle(text));
-  q.scrollIntoView();
+  const q = add('q', text);
+  add('', handle(text));
+  $('log').scrollTop = q.offsetTop - $('log').firstElementChild.offsetTop;
 }
-document.querySelector('form').onsubmit = e => {
-  e.preventDefault();
-  send($('in').value);
-  $('in').value = '';
-  $('in').focus();
-};
+function enter() {
+  send(input.value);
+  if (handle) input.value = '';
+}
+// підпис:що вставити:колір
+'C:C:red ⌫:back:red (:(:  ):):  ÷:÷:o 7:7:n 8:8:n 9:9:n √:sqrt(: ×:×:o 4:4:n 5:5:n 6:6:n xʸ:^: −:-:o 1:1:n 2:2:n 3:3:n π:pi: +:+:o 0:0:n .:.:n ans:ans: =:=:o.wide'
+  .split(/\s+/).forEach(k => {
+    const [label, value, cls] = k.split(':');
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    b.className = (cls || '').replace('.', ' ');
+    b.onclick = () => {
+      if (value === '=') return enter();
+      const a = input.selectionStart, z = input.selectionEnd;
+      if (value === 'C') input.value = '';
+      else if (value === 'back') input.setRangeText('', a === z ? Math.max(a - 1, 0) : a, z, 'end');
+      else input.setRangeText(value, a, z, 'end');
+    };
+    $('pad').append(b);
+  });
+document.querySelector('form').onsubmit = e => { e.preventDefault(); enter(); };
 document.querySelectorAll('[data-c]').forEach(b => b.onclick = () => send(b.dataset.c));
+$('explain').onclick = () => {
+  if (!input.value.trim()) input.placeholder = 'спершу приклад';
+  else { send('help ' + input.value.replace(/^help\s+/i, '')); if (handle) input.value = ''; }
+};
+$('wipe').onclick = () => {
+  handle('стоп');
+  handle('clear');
+  input.value = '';
+  input.placeholder = '0';
+  $('log').textContent = '';
+};
 (async () => {
   try {
     const py = await loadPyodide();
     py.runPython($('py').textContent);
     handle = py.globals.get('handle');
-    $('go').disabled = false;
-    $('status').textContent = '';
-    $('in').focus();
+    $('wipe').disabled = false;
+    $('status').textContent = 'Готово. Наберіть приклад.';
   } catch (e) {
     $('status').textContent = 'Не вдалося завантажити калькулятор. Перевірте інтернет і оновіть сторінку.';
   }
